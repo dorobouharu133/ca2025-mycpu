@@ -108,7 +108,7 @@ class Control extends Module {
       // - Jump in ID needs register value, OR
       // - Load in EX (load-use hazard)
       io.rd_ex =/= 0.U &&                                 // Destination is not x0
-      (io.rd_ex === io.rs1_id || io.rd_ex === io.rs2_id)) // Destination matches ID source
+      (io.rd_ex === io.rs1_id || io.rd_ex === io.rs2_id) // Destination matches ID source
     //
     // Examples triggering Condition 1:
     // a) Jump dependency: ADD x1, x2, x3 [EX]; JALR x0, x1, 0 [ID] → stall
@@ -128,7 +128,7 @@ class Control extends Module {
         (io.jump_instruction_id &&                              // Jump instruction in ID
           io.memory_read_enable_mem &&                          // Load instruction in MEM
           io.rd_mem =/= 0.U &&                                  // Load destination not x0
-          (io.rd_mem === io.rs1_id || io.rd_mem === io.rs2_id)) // Load dest matches jump source
+          (io.rd_mem === io.rs1_id || io.rd_mem === io.rs2_id) // Load dest matches jump source
         //
         // Example triggering Condition 2:
         // LW x1, 0(x2) [MEM]; NOP [EX]; JALR x0, x1, 0 [ID]
@@ -162,31 +162,41 @@ class Control extends Module {
   // detection logic implemented above
   //
   // Q1: Why do we need to stall for load-use hazards?
-  // A: [Student answer here]
+  // A: Because load instruction load data is retrieved from memory at the end of the MEN-stage, but the dependent instruction need it at the begining of the EX-stage. 
+  //    It is impossible to forward the required data in time, so we must stall the dependent instruction for 1 cycle until the data available.
   // Hint: Consider data dependency and forwarding limitations
   //
   // Q2: What is the difference between "stall" and "flush" operations?
-  // A: [Student answer here]
+  // A: Stall freezes the PC and pipeline register to retain the current data, it acts effectively as inserting NOPs into the next stage. 
+  //    Flush clears the control signals of the pipeline registers to discard the misfetched instructions.
   // Hint: Compare their effects on pipeline registers and PC
   //
   // Q3: Why does jump instruction with register dependency need stall?
-  // A: [Student answer here]
+  // A: Because jump instruction like jalr need resource register to operate correctly,
+  //    but jump is taken in ID-stage, the forwarding data from EX-stage is not sufficient to resolve the hazard yet.
   // Hint: When is jump target address available?
   //
   // Q4: In this design, why is branch penalty only 1 cycle instead of 2?
-  // A: [Student answer here]
+  // A: Since the branch is taken in ID-stage in this design, we need to flush the only 1 instruction in pipeline (IF-stage), 
+  //    therefore the branch penalty is 1 cycle.
+  //    Meanwhile, if the branch is taken in EX-stage, we need to flush 2 instructions in pipeline (ID-stage and IF-stage), which means branch penalty is 2 cycle.
   // Hint: Compare ID-stage vs EX-stage branch resolution
   //
   // Q5: What would happen if we removed the hazard detection logic entirely?
-  // A: [Student answer here]
+  // A: If the hazard detection logic entirely, the data flow and control end up with wrong results. Since there is only forwarding unit, 
+  //    some hazards (such as load-use data hazard) can't be solved fully by merely forwarding.
   // Hint: Consider data hazards and control flow correctness
   //
   // Q6: Complete the stall condition summary:
   // Stall is needed when:
-  // 1. ? (EX stage condition)
-  // 2. ? (MEM stage condition)
+  // 1. (EX stage condition) 
+  //    - Load instruction in EX stage, and the instruction need the result of the load instruction, which means that there is a load-use datahazard.
+  //    - Jalr in ID-stage, and the resource register is calculating in the EX-stage, forwarding can't solve the data hazard in time.
+  // 2. (MEM stage condition)  Load-use data hazard: if there is a dependent relationship between load instruction in MEM-stage and jalr instruction in ID stage, 
+  //      it's also necessary to stall for a cycle.
   //
   // Flush is needed when:
-  // 1. ? (Branch/Jump condition)
+  // 1. Jump condition (Branch/Jump condition) When a Branch or Jump is taken. The pipeline has already fetch subsequent instruction into pipeline (IF-stage). 
+  //      It's necessary to flush the misfetch instruction in IF-stage.
   //
 }
