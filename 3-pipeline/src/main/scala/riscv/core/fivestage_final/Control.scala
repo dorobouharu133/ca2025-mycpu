@@ -61,8 +61,6 @@ class Control extends Module {
     val rd_ex                  = Input(UInt(Parameters.PhysicalRegisterAddrWidth)) // id2ex.io.output_regs_write_address
     val memory_read_enable_mem = Input(Bool())                                     // ex2mem.io.output_memory_read_enable   //
     val rd_mem                 = Input(UInt(Parameters.PhysicalRegisterAddrWidth)) // ex2mem.io.output_regs_write_address   //
-    val uses_rs1_id            = Input(Bool())                                     // true only if current ID instruction really reads rs1
-    val uses_rs2_id            = Input(Bool())                                     // true only if current ID instruction really reads rs2
 
     val if_flush = Output(Bool())
     val id_flush = Output(Bool())
@@ -86,10 +84,6 @@ class Control extends Module {
   // 1. Load-use hazard: Load result used immediately by next instruction
   // 2. Jump-related hazard: Jump instruction needs register value not ready
   // 3. Control hazard: Branch/jump instruction changes PC
-  // Hint: For data hazards type 1 and 2, check for register dependencies
-  //   Use the decoded `uses_rs1_id` / `uses_rs2_id` flags to test whether the
-  //   current ID-stage instruction actually reads rs1/rs2; only then should a
-  //   register-number match be considered a true RAW dependency.
   //
   // Control signals:
   // - pc_stall: Freeze PC (don't fetch next instruction)
@@ -110,12 +104,9 @@ class Control extends Module {
     // 3. AND destination register is not x0
     // 4. AND destination register conflicts with ID source registers
     //
-    ((io.memory_read_enable_ex || io.jump_instruction_id) && // Either:
-      // - Jump in ID needs register value, OR
-      // - Load in EX (load-use hazard)
-      (io.rd_ex =/= 0.U) &&                                                                          // Destination is not x0
-      ((io.uses_rs1_id && (io.rd_ex === io.rs1_id)) || (io.uses_rs2_id && (io.rd_ex === io.rs2_id))) // Destination matches ID source
-    )
+      ((io.memory_read_enable_ex || io.jump_instruction_id) && 
+      io.rd_ex =/= 0.U && 
+      (io.rd_ex === io.rs1_id || io.rd_ex === io.rs2_id))
     //
     // Examples triggering Condition 1:
     // a) Jump dependency: ADD x1, x2, x3 [EX]; JALR x0, x1, 0 [ID] → stall
@@ -132,11 +123,10 @@ class Control extends Module {
         // 3. Destination register is not x0
         // 4. Destination register conflicts with ID source registers
         //
-        (io.jump_instruction_id &&                                                                         // Jump instruction in ID
-          io.memory_read_enable_mem &&                                                                     // Load instruction in MEM
-          (io.rd_mem =/= 0.U) &&                                                                           // Load destination not x0
-          ((io.uses_rs1_id && (io.rd_mem === io.rs1_id)) || (io.uses_rs2_id && (io.rd_mem === io.rs2_id))) // Load dest matches jump source
-        )
+        (io.jump_instruction_id && 
+        io.memory_read_enable_mem && 
+        io.rd_mem =/= 0.U && 
+        (io.rd_mem === io.rs1_id || io.rd_mem === io.rs2_id))
         //
         // Example triggering Condition 2:
         // LW x1, 0(x2) [MEM]; NOP [EX]; JALR x0, x1, 0 [ID]
@@ -170,31 +160,41 @@ class Control extends Module {
   // detection logic implemented above
   //
   // Q1: Why do we need to stall for load-use hazards?
-  // A: [Student answer here]
+  // A: Because load instruction load data is retrieved from memory at the end of the MEN-stage, but the dependent instruction need it at the begining of the EX-stage. 
+  //    It is impossible to forward the required data in time, so we must stall the dependent instruction for 1 cycle until the data available.
   // Hint: Consider data dependency and forwarding limitations
   //
   // Q2: What is the difference between "stall" and "flush" operations?
-  // A: [Student answer here]
+  // A: Stall freezes the PC and pipeline register to retain the current data, it acts effectively as inserting NOPs into the next stage. 
+  //    Flush clears the control signals of the pipeline registers to discard the misfetched instructions.
   // Hint: Compare their effects on pipeline registers and PC
   //
   // Q3: Why does jump instruction with register dependency need stall?
-  // A: [Student answer here]
+  // A: Because jump instruction like jalr need resource register to operate correctly,
+  //    but jump is taken in ID-stage, the forwarding data from EX-stage is not sufficient to resolve the hazard yet.
   // Hint: When is jump target address available?
   //
   // Q4: In this design, why is branch penalty only 1 cycle instead of 2?
-  // A: [Student answer here]
+  // A: Since the branch is taken in ID-stage in this design, we need to flush the only 1 instruction in pipeline (IF-stage), 
+  //    therefore the branch penalty is 1 cycle.
+  //    Meanwhile, if the branch is taken in EX-stage, we need to flush 2 instructions in pipeline (ID-stage and IF-stage), which means branch penalty is 2 cycle.
   // Hint: Compare ID-stage vs EX-stage branch resolution
   //
   // Q5: What would happen if we removed the hazard detection logic entirely?
-  // A: [Student answer here]
+  // A: If the hazard detection logic entirely, the data flow and control end up with wrong results. Since there is only forwarding unit, 
+  //    some hazards (such as load-use data hazard) can't be solved fully by merely forwarding.
   // Hint: Consider data hazards and control flow correctness
   //
   // Q6: Complete the stall condition summary:
   // Stall is needed when:
-  // 1. ? (EX stage condition)
-  // 2. ? (MEM stage condition)
+  // 1. (EX stage condition) 
+  //    - Load instruction in EX stage, and the instruction need the result of the load instruction, which means that there is a load-use datahazard.
+  //    - Jalr in ID-stage, and the resource register is calculating in the EX-stage, forwarding can't solve the data hazard in time.
+  // 2. (MEM stage condition)  Load-use data hazard: if there is a dependent relationship between load instruction in MEM-stage and jalr instruction in ID stage, 
+  //      it's also necessary to stall for a cycle.
   //
   // Flush is needed when:
-  // 1. ? (Branch/Jump condition)
+  // 1. Jump condition (Branch/Jump condition) When a Branch or Jump is taken. The pipeline has already fetch subsequent instruction into pipeline (IF-stage). 
+  //      It's necessary to flush the misfetch instruction in IF-stage.
   //
 }
